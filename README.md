@@ -175,3 +175,8 @@ age. For `Invalid Host header`, check the proxy Host against the receiving
 server's allowlist. For a port collision, change the host port in Compose
 and the matching client URL. A browser GET to an MCP route is not a tool
 call; use the smoke test or an MCP client instead.
+
+## License
+
+[MIT](LICENSE). You can use, modify and share the gateway, including commercially.
+Keep the copyright and permission notices with copies or substantial portions.
