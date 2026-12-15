@@ -15,7 +15,14 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix: &platforms
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -43,13 +50,15 @@ jobs:
         if: always()
         run: docker compose down -v
 
-  publish:
+  stage:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     permissions:
-      contents: write
+      contents: read
       packages: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -60,8 +69,8 @@ jobs:
           GATEWAY_TAG: ${{ github.ref_name }}
         run: |
           [[ "$GATEWAY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          sed -i "s/GATEWAY_TAG:-v[0-9.]*}/GATEWAY_TAG:-$GATEWAY_TAG}/g" compose.portainer.yaml
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GATEWAY_TAG" .
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE:$GATEWAY_TAG")" = "linux/${{ matrix.arch }}"
           docker pull caddy:2-alpine
           docker compose -f compose.portainer.yaml up --wait --wait-timeout 120 --pull never
           docker run --rm --network host -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:$GATEWAY_TAG" python smoke.py
@@ -71,12 +80,40 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push version and latest, then publish GitHub release
+      - name: Stage the tested native image
+        run: |
+          docker tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE:$GITHUB_REF_NAME-${{ matrix.arch }}"
+          docker push "$IMAGE:$GITHUB_REF_NAME-${{ matrix.arch }}"
+
+  publish:
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify both multi-platform tags
+        run: |
+          docker buildx imagetools create -t "$IMAGE:$GITHUB_REF_NAME" -t "$IMAGE:latest" \
+            "$IMAGE:$GITHUB_REF_NAME-amd64" "$IMAGE:$GITHUB_REF_NAME-arm64"
+          for tag in "$GITHUB_REF_NAME" latest; do
+            docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$tag.json"
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]' "$tag.json"
+          done
+          cmp "$GITHUB_REF_NAME.json" latest.json
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          docker push "$IMAGE:$GITHUB_REF_NAME"
-          docker tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          sed -i "s/GATEWAY_TAG:-v[0-9.]*}/GATEWAY_TAG:-$GITHUB_REF_NAME}/g" compose.portainer.yaml
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            --notes "Docker image: $IMAGE:$GITHUB_REF_NAME (linux/amd64)" compose.portainer.yaml
+            --notes "Docker image: $IMAGE:$GITHUB_REF_NAME (linux/amd64 and linux/arm64). Docker selects the native image automatically." compose.portainer.yaml

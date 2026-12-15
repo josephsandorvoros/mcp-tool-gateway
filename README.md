@@ -25,7 +25,7 @@ They use the same ports, so run only one at a time.
 
 | Option | Requirements | Best for |
 | --- | --- | --- |
-| [Portainer or prebuilt Compose](#portainer-or-prebuilt-compose) | Docker Standalone on Linux x86-64, image pull access | Paste one YAML file; no checkout or build |
+| [Portainer or prebuilt Compose](#portainer-or-prebuilt-compose) | Docker Standalone on Linux AMD64 or ARM64, image pull access | Paste one YAML file; no checkout or build |
 | [Build from source](#build-from-source) | Git and Docker Compose v2+ | Local changes or other CPU architectures |
 
 ### Portainer or prebuilt Compose
@@ -45,7 +45,12 @@ and run:
 docker compose -f compose.portainer.yaml up -d --wait
 ```
 
-The image is `ghcr.io/josephsandorvoros/mcp-tool-gateway:v1.2.0`.
+The image is `ghcr.io/josephsandorvoros/mcp-tool-gateway:v1.3.0`.
+Docker automatically chooses `linux/amd64` for Intel/AMD hosts or
+`linux/arm64` for 64-bit ARM hosts. Use the same YAML on a Raspberry Pi 4/5
+running a 64-bit OS or Apple Silicon running Docker Desktop in Linux container
+mode. A 32-bit Raspberry Pi OS (`armv7l`) is not supported by these images.
+
 While the package is private, configure **Registries → Add registry** for
 `ghcr.io` in Portainer or use `docker login ghcr.io` for the CLI. Use a GitHub
 account with package access and a classic token with `read:packages`. Never
@@ -244,11 +249,13 @@ call; use the smoke test or an MCP client instead.
 
 ## Testing and releases
 
-GitHub Actions runs the source and standalone smoke tests on pull requests,
-pushes to `main` and `v*` tags. To publish, tag a reviewed commit with a new
-`vMAJOR.MINOR.PATCH` version and push the tag. The release job tests the
-exact Linux amd64 image before pushing the version and `latest` to GHCR,
-then creates a GitHub release with the standalone YAML pinned to that version.
+GitHub Actions runs the source and standalone smoke tests on native AMD64
+and ARM64 runners for pull requests, pushes to `main` and `v*` tags. To
+publish, tag a reviewed commit with a new `vMAJOR.MINOR.PATCH` version and
+push the tag. Both release images must pass their own smoke tests before the
+workflow combines them under the version and `latest` on GHCR. It verifies
+that both tags contain the same two platforms before creating a GitHub
+release with the standalone YAML pinned to that version.
 It uses the repository's Actions token, not a personal publishing token.
 For a failed run, check the first failed step and service logs in Actions;
 for a denied push, check package write access for this repository.
