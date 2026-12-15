@@ -1,4 +1,6 @@
 FROM python:3.12-slim
+LABEL org.opencontainers.image.source="https://github.com/josephsandorvoros/mcp-tool-gateway" \
+      org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 RUN pip install --no-cache-dir --quiet "mcp==1.30.0" httpx
 COPY server.py demo.py /app/

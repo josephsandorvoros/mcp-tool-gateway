@@ -5,12 +5,13 @@
 
 import asyncio
 import json
+import os
 
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-BASE = "http://127.0.0.1:18080/mcp"
+BASE = f"http://{os.environ.get('CLIENT_IP', '127.0.0.1')}:18080/mcp"
 ADMIN = "http://127.0.0.1:18081/mcp/gateway/admin/upstreams"
 
 
@@ -35,10 +36,12 @@ async def check(route: str) -> None:
 
 
 async def main() -> None:
-    async with httpx.AsyncClient() as http:
+    async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=4)) as http:
+        (await http.get(ADMIN)).raise_for_status()
         assert (await http.get(f"{BASE}/gateway/admin/upstreams")).status_code == 404
         assert (await http.get(ADMIN, headers={"Origin": "https://example.org"})).status_code == 403
         entry = {"name": "second", "url": "http://demo:8000/mcp", "force_refresh": True}
+        assert (await http.post(ADMIN, json={**entry, "name": 123})).status_code == 400
         response = await http.post(ADMIN, json=entry)
         response.raise_for_status()
         try:

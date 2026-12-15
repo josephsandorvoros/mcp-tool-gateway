@@ -18,7 +18,63 @@ Local AI client -> Caddy :18080
 Operator        -> Caddy :18081 -> gateway admin API -> registry volume
 ```
 
-## Try it without credentials
+## Choose a deployment
+
+Both options include Caddy, the gateway and a calculator that needs no API key.
+They use the same ports, so run only one at a time.
+
+| Option | Requirements | Best for |
+| --- | --- | --- |
+| [Portainer or prebuilt Compose](#portainer-or-prebuilt-compose) | Docker Standalone on Linux x86-64, image pull access | Paste one YAML file; no checkout or build |
+| [Build from source](#build-from-source) | Git and Docker Compose v2+ | Local changes or other CPU architectures |
+
+### Portainer or prebuilt Compose
+
+1. Open [compose.portainer.yaml](compose.portainer.yaml) and copy the **entire**
+   file. It includes the Caddy configuration; it needs no bind mounts or `.env`.
+2. In Portainer select a **Docker Standalone** environment, then **Stacks →
+   Add stack → Web editor**. Name the stack `mcp-tool-gateway`, paste the YAML
+   and select **Deploy the stack**. This example is not for Swarm.
+3. On the Docker host, run `curl -fsS http://127.0.0.1:18081/mcp/gateway/admin/upstreams`.
+   Look for `demo`, one tool and no error. Then [connect a client](#connect-a-client).
+
+Alternatively, download just the YAML from [Releases](https://github.com/josephsandorvoros/mcp-tool-gateway/releases)
+and run:
+
+```sh
+docker compose -f compose.portainer.yaml up -d --wait
+```
+
+The image is `ghcr.io/josephsandorvoros/mcp-tool-gateway:v1.2.0`.
+While the package is private, configure **Registries → Add registry** for
+`ghcr.io` in Portainer or use `docker login ghcr.io` for the CLI. Use a GitHub
+account with package access and a classic token with `read:packages`. Never
+paste registry credentials into the stack. Public packages allow anonymous pulls.
+
+To customize the stack, set `MCP_UPSTREAMS`, `CATALOG_TTL` or `GATEWAY_TAG`
+in Portainer's stack environment variables. For an authenticated `inventory`
+server, uncomment `HEADERS_inventory` in the YAML and supply its JSON value
+as a stack variable. Use a specific release tag for predictable upgrades
+and switch back to the previous tag to roll back. Keep the registry volume.
+
+### Optional: connect from a trusted LAN
+
+By default, only the Docker host can connect. For the **Portainer YAML**,
+set `CLIENT_IP` to the Docker host's actual LAN IPv4 address (not the AI
+client's IP), then redeploy. For example, replacing the documentation address:
+
+```sh
+CLIENT_IP=192.0.2.10 docker compose -f compose.portainer.yaml up -d --wait
+```
+
+Point the AI client at `http://192.0.2.10:18080/mcp/gateway`. This moves
+the client listener from loopback to that interface; the demo route is
+also reachable there. Admin stays at `127.0.0.1:18081` on the Docker host.
+Do not use `0.0.0.0`. This is plain HTTP without login: restrict access to
+trusted devices, or keep loopback and use the SSH tunnel below. Remove
+`CLIENT_IP` and redeploy to return to local-only access.
+
+### Build from source
 
 Install Docker with Compose v2 or newer. The first build downloads images and
 Python packages. The included calculator runs locally; no cloud API is needed.
@@ -35,6 +91,8 @@ Expect `demo` with `tools: 1` and `error: null`. If Caddy is still starting,
 retry the last command. With [uv](https://docs.astral.sh/uv/) installed,
 `uv run smoke.py` checks both routes, adds and removes a temporary registration
 named `second`, and verifies that **2 + 3 = 5** through MCP.
+
+## Connect a client
 
 Add **only** `http://127.0.0.1:18080/mcp/gateway` as a Streamable HTTP server
 in your client. For example, in VS Code's `mcp.json`:
@@ -91,7 +149,8 @@ a bridge that exposes Streamable HTTP.
 
 ### Permanent configuration
 
-Edit `.env` using the format in [.env.example](.env.example). For example,
+For source builds edit `.env` using [.env.example](.env.example). In Portainer
+use the equivalent stack variables instead. For example,
 if you also run an `inventory` service listening on port 9000:
 
 ```dotenv
@@ -102,8 +161,9 @@ HEADERS_inventory='{"Authorization":"Bearer REPLACE_ME"}'
 
 Omit the header if not needed. Apply changes with `docker compose up -d --wait`.
 To remove a configured server, delete its pair and headers and run the same
-command. To retire the calculator, also remove its service, the gateway's
-`depends_on` entry and the direct demo route in [Caddyfile.example](Caddyfile.example).
+command (or update the stack in Portainer). To retire the calculator, also remove its service, the gateway's
+`depends_on` entry and the direct demo route in [Caddyfile.example](Caddyfile.example)
+or the inline Portainer Caddy configuration.
 
 ### Runtime registration without a redeploy
 
@@ -120,7 +180,10 @@ curl -fsS -X DELETE "$admin/extra"
 Use lowercase letters, digits, `_` or `-`, starting with a letter or digit.
 Choose a unique name. Environment entries and `HEADERS_` names are reserved;
 remove a runtime entry before moving it to `.env`. To change a runtime URL,
-delete and re-add it. `force_refresh` indexes tools immediately; otherwise
+delete and re-add it. If configuration later claims a runtime name, configuration
+takes priority and the stored runtime headers are not reused. Delete the
+old runtime entry to prevent it reappearing when the configuration is removed.
+`force_refresh` indexes tools immediately; otherwise
 they appear on the next catalog rebuild. Check `error` after adding: registration
 alone doesn't prove the server is reachable.
 
@@ -144,7 +207,7 @@ over putting secrets in shell history. Never embed credentials in URLs:
   change where the gateway sends requests. Keep it private.
 
 **There is no built-in authentication or per-user permission system.** Both
-ports bind to host loopback only. Use a trusted host and Docker network;
+ports bind to host loopback by default. Use a trusted host and Docker network;
 containers on that network can also reach the gateway directly. Give upstream
 accounts the minimum permissions needed. Every connected client can invoke
 all registered tools, including writes if the upstream allows them.
@@ -163,6 +226,9 @@ by the gateway. A Host allowlist is not authentication.
 
 ## Troubleshooting and shutdown
 
+For prebuilt Compose, add `-f compose.portainer.yaml` after `docker compose`
+in these commands. In Portainer, use the stack's container status and logs.
+
 ```sh
 docker compose ps
 docker compose logs --tail=50 gateway caddy demo
@@ -175,6 +241,17 @@ age. For `Invalid Host header`, check the proxy Host against the receiving
 server's allowlist. For a port collision, change the host port in Compose
 and the matching client URL. A browser GET to an MCP route is not a tool
 call; use the smoke test or an MCP client instead.
+
+## Testing and releases
+
+GitHub Actions runs the source and standalone smoke tests on pull requests,
+pushes to `main` and `v*` tags. To publish, tag a reviewed commit with a new
+`vMAJOR.MINOR.PATCH` version and push the tag. The release job tests the
+exact Linux amd64 image before pushing the version and `latest` to GHCR,
+then creates a GitHub release with the standalone YAML pinned to that version.
+It uses the repository's Actions token, not a personal publishing token.
+For a failed run, check the first failed step and service logs in Actions;
+for a denied push, check package write access for this repository.
 
 ## License
 

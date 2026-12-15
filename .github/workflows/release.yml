@@ -1,0 +1,82 @@
+name: Test and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/josephsandorvoros/mcp-tool-gateway
+  COMPOSE_PROJECT_NAME: gateway-check
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Validate and test source stack
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose up --build --wait --wait-timeout 120
+          docker tag "$(docker compose images -q gateway)" "$IMAGE:ci"
+          docker run --rm --network host -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:ci" python smoke.py
+          docker compose down -v
+      - name: Test standalone Portainer stack and LAN routing
+        env:
+          GATEWAY_TAG: ci
+          CLIENT_IP: 127.0.0.2
+        run: |
+          docker compose -f compose.portainer.yaml up --wait --wait-timeout 120 --pull never
+          docker run --rm --network host -e CLIENT_IP -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:ci" python smoke.py
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --tail=50
+      - name: Remove test stack
+        if: always()
+        run: docker compose down -v
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build and test the exact release image
+        env:
+          GATEWAY_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$GATEWAY_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          sed -i "s/GATEWAY_TAG:-v[0-9.]*}/GATEWAY_TAG:-$GATEWAY_TAG}/g" compose.portainer.yaml
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GATEWAY_TAG" .
+          docker pull caddy:2-alpine
+          docker compose -f compose.portainer.yaml up --wait --wait-timeout 120 --pull never
+          docker run --rm --network host -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:$GATEWAY_TAG" python smoke.py
+          docker compose -f compose.portainer.yaml down -v
+      - uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push version and latest, then publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker push "$IMAGE:$GITHUB_REF_NAME"
+          docker tag "$IMAGE:$GITHUB_REF_NAME" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --notes "Docker image: $IMAGE:$GITHUB_REF_NAME (linux/amd64)" compose.portainer.yaml

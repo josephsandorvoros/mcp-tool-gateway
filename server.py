@@ -120,12 +120,11 @@ RUNTIME = RuntimeRegistry(RUNTIME_FILE)
 
 
 def merged_upstreams() -> dict[str, str]:
-    """Combine configured and runtime servers."""
+    """Configured servers take precedence over runtime additions."""
     m = dict(UPSTREAMS)
     for name, entry in RUNTIME._data.items():
-        if name in m or f"HEADERS_{name}" in os.environ:
-            raise ValueError(f"Runtime upstream {name!r} conflicts with environment configuration")
-        m[name] = entry["url"]
+        if name not in m and f"HEADERS_{name}" not in os.environ:
+            m[name] = entry["url"]
     return m
 
 
@@ -145,7 +144,7 @@ def _upstream_headers(name: str) -> dict | None:
         except (ValueError, json.JSONDecodeError) as e:
             log.warning("HEADERS_%s is not valid JSON, ignoring: %s", name, e)
     # Runtime-added upstreams carry their headers in the registry entry.
-    entry = RUNTIME._data.get(name)
+    entry = RUNTIME._data.get(name) if name not in UPSTREAMS else None
     if entry and isinstance(entry.get("headers"), dict):
         return entry["headers"]
     return None
@@ -404,7 +403,7 @@ async def admin_list(request) -> JSONResponse:
         out.append({
             "name": name,
             "url": url,
-            "source": "runtime" if name in RUNTIME._data else "env",
+            "source": "env" if name in UPSTREAMS else "runtime",
             "tools": n,
             "error": CATALOG.server_errors.get(name),
         })
@@ -418,10 +417,10 @@ async def admin_add(request) -> JSONResponse:
         body = await request.json()
     except ValueError:
         return JSONResponse({"error": "body must be a JSON object"}, status_code=400)
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "body must be a JSON object"}, status_code=400)
-    name = str(body.get("name", "")).strip()
-    url = str(body.get("url", "")).strip()
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) for k in ("name", "url")):
+        return JSONResponse({"error": "name and url must be strings"}, status_code=400)
+    name = body["name"].strip()
+    url = body["url"].strip()
     headers = body.get("headers")
     if headers is not None and not isinstance(headers, dict):
         return JSONResponse({"error": "headers must be a JSON object"}, status_code=400)
