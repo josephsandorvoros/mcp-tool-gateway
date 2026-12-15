@@ -1,7 +1,7 @@
 # MCP Tool Gateway
 
 Give a local AI assistant one Model Context Protocol (MCP) endpoint instead of
-configuring every server in every client. The assistant gets **four tools** up
+configuring every server in every client. By default the assistant gets **four tools** up
 front, even if your servers offer hundreds. It can search by keyword, inspect
 the arguments for a particular tool, then ask the gateway to run it.
 
@@ -45,7 +45,7 @@ and run:
 docker compose -f compose.portainer.yaml up -d --wait
 ```
 
-The image is `ghcr.io/josephsandorvoros/mcp-tool-gateway:v1.3.0`.
+The image is `ghcr.io/josephsandorvoros/mcp-tool-gateway:v1.4.0`.
 Docker automatically chooses `linux/amd64` for Intel/AMD hosts or
 `linux/arm64` for 64-bit ARM hosts. Use the same YAML on a Raspberry Pi 4/5
 running a 64-bit OS or Apple Silicon running Docker Desktop in Linux container
@@ -120,7 +120,7 @@ Start the server in your client and try this prompt:
 
 ## What lazy loading means
 
-When the client lists tools, the gateway advertises only the four below.
+By default, the gateway advertises only the four tools below.
 The first invocation builds a catalog by asking **all** registered servers
 for their tool lists in parallel. Full schemas live in the gateway's memory,
 not in the initial client tool list. This saves prompt space at the cost of
@@ -143,6 +143,36 @@ results passing through unchanged.
 catalog, not that a timer polls servers. A failed upstream appears with an
 error and its tools drop out until a successful refresh. Results of actual
 tool calls are never cached.
+
+## Let an agent manage servers
+
+The default is `ENABLE_ADMIN_TOOLS=false`. To opt in, set it to `true` in
+the source build's `.env` and run `docker compose up -d --wait`, or set the
+Portainer stack variable and redeploy. Reconnect your MCP client. It should
+now see seven tools. Set it back to `false` and recreate the gateway to
+return to four. This setting does not disable the separate HTTP admin API.
+
+**Every client with access to the MCP endpoint gets these permissions.**
+Keeping port 18081 local does not restrict management over MCP. Enable only
+on a trusted network with trusted clients. The tools do not accept auth headers;
+use permanent configuration for authenticated upstreams.
+
+| Extra tool | Arguments | Effect |
+| --- | --- | --- |
+| `register_server` | `{"name":"calculator","url":"http://demo:8000/mcp"}` | Save a running server and immediately discover its tools |
+| `refresh_catalog` | `{}` | Refresh all servers and report counts and errors |
+| `remove_server` | `{"name":"calculator"}` | Delete only a runtime registration and refresh |
+
+Try: **"Register the demo endpoint `http://demo:8000/mcp` under the additional
+name `calculator`, verify its tools, then remove only `calculator`."** If a
+server is saved but unreachable, fix connectivity and refresh; do not register
+it twice. The gateway does not start or stop the underlying service.
+
+[AGENTS.md](AGENTS.md) gives repository-aware agents instructions. For a
+standalone client, copy the whole [mcp-gateway-admin](skills/mcp-gateway-admin)
+directory into its skills directory and start a new session. Typical destinations
+are `~/.copilot/skills/`, `~/.claude/skills/` and `~/.hermes/skills/mcp/`.
+The skill explains the workflow; it doesn't grant permissions or connect a client.
 
 ## Manage servers
 

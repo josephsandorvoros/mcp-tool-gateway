@@ -40,9 +40,10 @@ jobs:
         env:
           GATEWAY_TAG: ci
           CLIENT_IP: 127.0.0.2
+          ENABLE_ADMIN_TOOLS: "true"
         run: |
           docker compose -f compose.portainer.yaml up --wait --wait-timeout 120 --pull never
-          docker run --rm --network host -e CLIENT_IP -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:ci" python smoke.py
+          docker run --rm --network host -e CLIENT_IP -e ENABLE_ADMIN_TOOLS -v "$PWD/smoke.py:/app/smoke.py:ro" "$IMAGE:ci" python smoke.py
       - name: Show service logs on failure
         if: failure()
         run: docker compose logs --tail=50

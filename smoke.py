@@ -15,6 +15,26 @@ BASE = f"http://{os.environ.get('CLIENT_IP', '127.0.0.1')}:18080/mcp"
 ADMIN = "http://127.0.0.1:18081/mcp/gateway/admin/upstreams"
 
 
+async def check_admin(client: ClientSession) -> None:
+    entry = {"name": "temporary", "url": "http://demo:8000/mcp"}
+    for bad in ({"name": "demo"}, {"url": "http://user@example.org/mcp"}, {"url": "http://demo/mcp?key=test"}):
+        assert (await client.call_tool("register_server", {**entry, **bad})).isError
+    assert (await client.call_tool("remove_server", {"name": "demo"})).isError
+    added = await client.call_tool("register_server", entry)
+    assert not added.isError, added
+    try:
+        assert (await client.call_tool("register_server", entry)).isError
+        status = await client.call_tool("refresh_catalog", {})
+        assert not status.isError and "1 tools [runtime]" in status.content[0].text, status
+        result = await client.call_tool("search_tools", {"query": "temporary"})
+        assert "temporary/add" in result.content[0].text, result
+    finally:
+        removed = await client.call_tool("remove_server", {"name": "temporary"})
+        assert not removed.isError, removed
+    status = await client.call_tool("list_servers", {})
+    assert not status.isError and "temporary" not in status.content[0].text, status
+
+
 async def check(route: str) -> None:
     async with streamablehttp_client(f"{BASE}/{route}") as (read, write, _):
         async with ClientSession(read, write) as client:
@@ -25,7 +45,11 @@ async def check(route: str) -> None:
                 assert tools == {"add"}, tools
                 result = await client.call_tool("add", args)
             else:
-                assert tools == {"search_tools", "describe_tools", "call_tool", "list_servers"}, tools
+                expected = {"search_tools", "describe_tools", "call_tool", "list_servers"}
+                if os.environ.get("ENABLE_ADMIN_TOOLS") == "true":
+                    expected.update({"register_server", "remove_server", "refresh_catalog"})
+                    await check_admin(client)
+                assert tools == expected, tools
                 search = await client.call_tool("search_tools", {"query": "add"})
                 assert "demo/add" in search.content[0].text, search
                 desc = await client.call_tool("describe_tools", {"names": ["demo/add"]})

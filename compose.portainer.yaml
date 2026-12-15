@@ -51,11 +51,12 @@ services:
       retries: 10
 
   gateway:
-    image: ghcr.io/josephsandorvoros/mcp-tool-gateway:${GATEWAY_TAG:-v1.3.0}
+    image: ghcr.io/josephsandorvoros/mcp-tool-gateway:${GATEWAY_TAG:-v1.4.0}
     restart: unless-stopped
     environment:
       MCP_UPSTREAMS: "${MCP_UPSTREAMS:-demo=http://demo:8000/mcp}"
       CATALOG_TTL: "${CATALOG_TTL:-300}"
+      ENABLE_ADMIN_TOOLS: "${ENABLE_ADMIN_TOOLS:-false}"
       GATEWAY_ALLOWED_HOSTS: "${CLIENT_IP:-127.0.0.1}:18080"
       # HEADERS_inventory: "${HEADERS_inventory}"
     volumes:
@@ -67,7 +68,7 @@ services:
         condition: service_healthy
 
   demo:
-    image: ghcr.io/josephsandorvoros/mcp-tool-gateway:${GATEWAY_TAG:-v1.3.0}
+    image: ghcr.io/josephsandorvoros/mcp-tool-gateway:${GATEWAY_TAG:-v1.4.0}
     restart: unless-stopped
     command: ["python", "demo.py"]
     healthcheck:
