@@ -1,0 +1,32 @@
+http://localhost:8080, http://127.0.0.1:8080 {
+	handle /mcp/gateway {
+		rewrite * /mcp
+		reverse_proxy gateway:3100
+	}
+
+	# Optional direct route: exposes all tools from this server.
+	handle /mcp/demo {
+		rewrite * /mcp
+		reverse_proxy demo:8000
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
+
+# Separate loopback-only host port. Never forward this listener to clients.
+http://localhost:8081, http://127.0.0.1:8081 {
+	@browser header Origin *
+	handle @browser {
+		respond "Forbidden" 403
+	}
+	@registry path /mcp/gateway/admin/upstreams /mcp/gateway/admin/upstreams/*
+	handle @registry {
+		uri strip_prefix /mcp/gateway
+		reverse_proxy gateway:3100
+	}
+	handle {
+		respond "Not found" 404
+	}
+}

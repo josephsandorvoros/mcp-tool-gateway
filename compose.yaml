@@ -1,0 +1,34 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18081:8081"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+  gateway:
+    build: .
+    env_file: .env
+    healthcheck:
+      interval: 5s
+    volumes:
+      - registry:/data
+    depends_on:
+      demo:
+        condition: service_healthy
+
+  demo:
+    build: .
+    command: ["python", "demo.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+volumes:
+  registry:
